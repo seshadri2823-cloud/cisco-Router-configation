@@ -1,0 +1,170 @@
+import json
+import os
+
+# 💡 Global variable to store the current running configuration
+current_config = {}
+CONFIG_FILE = "router_config.json"
+
+def load_config_from_file():
+    """Attempts to load the last saved configuration from a JSON file."""
+    global current_config
+    if os.path.exists(CONFIG_FILE):
+        with open(CONFIG_FILE, 'r') as f:
+            try:
+                current_config = json.load(f)
+                print(f"✅ Configuration loaded successfully from {CONFIG_FILE}.")
+            except json.JSONDecodeError:
+                print("⚠️ Error loading configuration file. Starting with default settings.")
+                initialize_default_config()
+    else:
+        print("ℹ️ No saved configuration found. Starting with default settings.")
+        initialize_default_config()
+
+def initialize_default_config():
+    """Sets up a basic, default configuration."""
+    global current_config
+    current_config = {
+        "hostname": "SimuRouter",
+        "interface_g0/1": "no ip address\nshutdown",
+    }
+
+def get_interface_status(config_string):
+    """
+    Parses the configuration string to determine the operational status (Protocol/Status).
+    """
+    config_string = config_string.lower()
+    if 'no shutdown' in config_string:
+        return "up", "up"
+    else:
+        return "down", "administratively down"
+
+def get_interface_ip(config_string):
+    """Parses the configuration string to extract the IP address."""
+    if "ip address" in config_string:
+        # Find the text after 'ip address'
+        parts = config_string.split("ip address")[1].strip().split()
+        # The first part is the IP, the second is the mask. We only need the IP.
+        return parts[0] if parts else "unassigned"
+    return "unassigned"
+
+def show_ip_interface_brief():
+    """Simulates the 'show ip interface brief' command with NO separator lines."""
+    current_host = current_config.get('hostname', 'Router')
+    print(f"\n{current_host}# show ip interface brief")
+    
+    # Print the header row
+    print("{:<15} {:<15} {:<6} {:<20} {:<6}".format("Interface", "IP-Address", "OK?", "Method", "Status/Protocol"))
+    
+    # Use a fixed set of interfaces for a clean output
+    interfaces = ["g0/1", "g0/2", "vlan1"]
+    
+    for iface in interfaces:
+        config_key = f"interface_{iface}"
+        
+        # Get configuration or use defaults if not configured
+        # Note: In a full system, you'd check both startup and running config. Here, we check current_config.
+        config = current_config.get(config_key, "no ip address\nshutdown")
+        
+        # Determine status and IP
+        ip_addr = get_interface_ip(config)
+        status, protocol = get_interface_status(config)
+        
+        # Determine method
+        method = "manual" if ip_addr != "unassigned" else "unset"
+
+        # Special case for Vlan1 (often UP by default)
+        if iface == "vlan1" and ip_addr == "unassigned":
+            status, protocol = "up", "down"
+            method = "NVRAM"
+        
+        # Format and print the line
+        print("{:<15} {:<15} {:<6} {:<20} {:<6}".format(
+            iface.upper(), 
+            ip_addr, 
+            "YES", 
+            method.upper(), 
+            f"{status.upper()}/{protocol.upper().split()[0]}"
+        ))
+
+# ---------------------------------------------------------------------
+# Configuration functions (kept brief as in previous step)
+# ---------------------------------------------------------------------
+
+def change_hostname():
+    """Prompts the user to change the router's hostname."""
+    global current_config
+    print(f"\n[{current_config.get('hostname', 'Router')}(config)# hostname]")
+    new_hostname = input("Enter NEW Hostname: ").strip()
+    if new_hostname:
+        current_config["hostname"] = new_hostname
+        print(f"✅ Hostname set. Command: hostname {new_hostname}")
+    else:
+        print("⚠️ Hostname not changed.")
+
+def assign_ip_address():
+    """Prompts the user to assign an IP address to interface g0/1 only."""
+    global current_config
+    iface = "g0/1"
+    current_host = current_config.get('hostname', 'Router')
+    
+    print(f"\n[{current_host}(config)# interface {iface}]")
+    
+    ip_address = input(f"{current_host}(config-if)# ip address ").strip()
+    subnet_mask = input(f"{current_host}(config-if)# subnet mask ").strip()
+
+    if ip_address and subnet_mask:
+        config_commands = f" ip address {ip_address} {subnet_mask}\n no shutdown"
+        current_config[f"interface_{iface}"] = config_commands
+        print(f"{current_host}(config-if)# no shutdown")
+        print(f"✅ Interface {iface} configured and set to 'no shutdown'.")
+    else:
+        print("⚠️ Configuration skipped.")
+    
+def save_config():
+    """Saves the current running configuration to a JSON file (copy running-config startup-config)."""
+    try:
+        with open(CONFIG_FILE, 'w') as f:
+            json.dump(current_config, f, indent=4)
+        print(f"💾 Configuration saved successfully to {CONFIG_FILE}!")
+    except IOError as e:
+        print(f"❌ Error saving configuration: {e}")
+
+# ---------------------------------------------------------------------
+# Main Menu
+# ---------------------------------------------------------------------
+
+def menu():
+    """The main menu loop for the SimuRouter CLI."""
+    load_config_from_file() 
+
+    while True:
+        hostname = current_config.get('hostname', 'Router')
+        print(f"\n{hostname}# ==== SimuRouter CLI ====")
+        print("1. Change Hostname")
+        print("2. Configure Interface IP (g0/1)")
+        print("3. Check Interface Status (sh ip int br) 🚦")
+        print("4. Save Configuration (copy run start)")
+        print("5. Exit")
+        print("========================")
+        
+        choice = input(f"{hostname}# Enter choice: ").strip()
+        
+        try:
+            if choice == "1":
+                change_hostname()
+            elif choice == "2":
+                assign_ip_address()
+            elif choice == "3":
+                show_ip_interface_brief()
+            elif choice == "4":
+                save_config()
+            elif choice == "5":
+                print("👋 Exiting... Goodbye!")
+                break
+            else:
+                print("⚠️ Invalid choice. Try again.")
+        except Exception as e:
+            print(f"❌ An error occurred: {e}")
+
+if __name__ == "__main__":
+    menu()
